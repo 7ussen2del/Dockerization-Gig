@@ -17,6 +17,7 @@ services:
 
   frontend:
     build: ./frontend
+    image: front:v2
     container_name: my-todo-frontend
     networks:
       - frontend_net
@@ -31,12 +32,14 @@ services:
 
   backend:
     build: ./backend
-    container_name: my-todo-backend
+    image: api:v2
     env_file:
       - ./backend/.env
     networks:
       - backend_net
       - db_net
+    deploy:
+      replicas: 2
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=backend_net"
@@ -47,6 +50,8 @@ services:
     restart: unless-stopped
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   db:
@@ -66,7 +71,22 @@ services:
       retries: 20
       start_period: 30s
     restart: unless-stopped
-    
+  redis:
+    image: redis:latest
+    container_name: my-todo-redis
+    env_file:
+      - ./redis.env
+    volumes:
+      - redis-data:/data
+    networks:
+     - db_net
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    healthcheck:
+      test: ["CMD-SHELL","REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
 
 networks:
   frontend_net:
@@ -75,6 +95,7 @@ networks:
   backend_net:
     name: backend_net
     driver: bridge
+    internal: true
   db_net:
     name: db_net
     driver: bridge
@@ -82,3 +103,5 @@ networks:
 
 volumes:
   db_data:
+  redis-data:
+    driver: local

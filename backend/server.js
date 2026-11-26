@@ -134,3 +134,14 @@ app.listen(PORT, () => {
   console.log(`Server running at http://localhost:${PORT}`);
   console.log('API health check: http://localhost:' + PORT + '/api/health');
 });
+
+app.get('/api/todos', async (req, res) => {
+  try {
+    if (redisClient.isReady) {
+      const cachedTodos = await redisClient.get(CACHE_KEY);
+      if (cachedTodos) {
+        res.set('X-Cache', 'HIT');
+        return res.json(JSON.parse(cachedTodos));
+      }
+    }
+
