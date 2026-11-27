@@ -6,10 +6,42 @@ services:
       - "--providers.docker=true"
       - "--providers.docker.exposedbydefault=false"
       - "--entrypoints.web.address=:80"
+      ## Ports 
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      ## certificate SSL (ACME)
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+      - "--certificatesresolvers.letsencrypt.acme.email=helwaly75@gmail.com"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      ## Dashboard
+      - "--api.dashboard=true"
+      ## Prometheus Metrics
+      - "--entrypoints.metrics.address=:8082"
+      - "--metrics.prometheus=true"
+      - "--metrics.prometheus.entrypoint=metrics"
+      - "--metrics.prometheus.addentrypointslabels=true"
+      - "--metrics.prometheus.addserviceslabels=true"
+      ## Access Logs
+      - "--accesslog=true"
+      ##
+      - "--accesslog.format=json"
+    labels:
+    - "traefik.enable=true"
+    - "traefik.http.routers.dashboard.rule=Host(`traefik.hussien.store`)"
+    - "traefik.http.routers.dashboard.entrypoints=websecure"
+    - "traefik.http.routers.dashboard.tls.certresolver=letsencrypt"
+    - "traefik.http.routers.dashboard.service=api@internal"
+    - "traefik.http.routers.dashboard.middlewares=dashboard-auth"
+    - "traefik.http.middlewares.dashboard-auth.basicauth.users=admin:$$2y$$05$$288hrpsW5ckQs0vVPvvZMeNhEAZDNRTbPddmgdonFg4ki37u.H/e6"
+
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_certs:/letsencrypt
     networks:
       - frontend_net
       - backend_net
@@ -24,9 +56,10 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=frontend_net"
-      - "traefik.http.routers.frontend.rule=PathPrefix(`/`)"
-      - "traefik.http.routers.frontend.entrypoints=web"
+      - "traefik.http.routers.frontend.rule=Host(`hussien.store`) && PathPrefix(`/`)"
+      - "traefik.http.routers.frontend.entrypoints=websecure"
       - "traefik.http.routers.frontend.priority=1"
+      - "traefik.http.routers.frontend.tls.certresolver=letsencrypt"
       - "traefik.http.services.frontend.loadbalancer.server.port=80"
     restart: unless-stopped
 
@@ -43,9 +76,10 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=backend_net"
-      - "traefik.http.routers.backend.rule=PathPrefix(`/api`)"
-      - "traefik.http.routers.backend.entrypoints=web"
+      - "traefik.http.routers.backend.rule=Host(`hussien.store`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.backend.entrypoints=websecure"
       - "traefik.http.routers.backend.priority=100"
+      - "traefik.http.routers.backend.tls.certresolver=letsencrypt"
       - "traefik.http.services.backend.loadbalancer.server.port=3000"
     restart: unless-stopped
     depends_on:
@@ -105,3 +139,4 @@ volumes:
   db_data:
   redis-data:
     driver: local
+  traefik_certs:
