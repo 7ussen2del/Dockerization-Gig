@@ -3,41 +3,77 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const pool = require('./db');
+const redisClient = require('./redisClient');
+
+const CACHE_KEY = 'tasks:all';
+const CACHE_TTL = 60;
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
-// Parse JSON request bodies and serve the frontend from the frontend folder.
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'frontend')));
 
-// GET /api/health - check that the API and database are reachable.
+async function invalidateTasksCache() {
+  if (!redisClient.isReady) return;
+  try {
+    await redisClient.del(CACHE_KEY);
+  } catch (err) {
+    console.error('Redis DEL error:', err.message);
+  }
+}
+
 app.get('/api/health', async (req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ status: 'ok', database: 'connected' });
+    res.json({
+      status: 'ok',
+      database: 'connected',
+      redis: redisClient.isReady ? 'connected' : 'disconnected',
+    });
   } catch (error) {
     res.status(500).json({
       status: 'error',
       database: 'disconnected',
+      redis: redisClient.isReady ? 'connected' : 'disconnected',
       message: error.message,
     });
   }
 });
 
-// GET /api/tasks - return every task.
 app.get('/api/tasks', async (req, res, next) => {
   try {
+    if (redisClient.isReady) {
+      try {
+        const cachedTasks = await redisClient.get(CACHE_KEY);
+        if (cachedTasks) {
+          res.set('X-Cache', 'HIT');
+          return res.json(JSON.parse(cachedTasks));
+        }
+      } catch (err) {
+        console.error('Redis GET error:', err.message);
+      }
+    }
+
     const [rows] = await pool.query(
       'SELECT id, title, completed FROM tasks ORDER BY id ASC'
     );
+
+    if (redisClient.isReady) {
+      try {
+        await redisClient.set(CACHE_KEY, JSON.stringify(rows), { EX: CACHE_TTL });
+      } catch (err) {
+        console.error('Redis SET error:', err.message);
+      }
+    }
+
+    res.set('X-Cache', 'MISS');
     res.json(rows);
   } catch (error) {
     next(error);
   }
 });
 
-// POST /api/tasks - add a task.
 app.post('/api/tasks', async (req, res, next) => {
   try {
     const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
@@ -59,13 +95,13 @@ app.post('/api/tasks', async (req, res, next) => {
       [result.insertId]
     );
 
+    await invalidateTasksCache();
     res.status(201).json(rows[0]);
   } catch (error) {
     next(error);
   }
 });
 
-// PUT /api/tasks/:id - update a task's completed status.
 app.put('/api/tasks/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
@@ -92,13 +128,13 @@ app.put('/api/tasks/:id', async (req, res, next) => {
       [id]
     );
 
+    await invalidateTasksCache();
     res.json(rows[0]);
   } catch (error) {
     next(error);
   }
 });
 
-// DELETE /api/tasks/:id - delete a task.
 app.delete('/api/tasks/:id', async (req, res, next) => {
   try {
     const id = Number(req.params.id);
@@ -113,18 +149,17 @@ app.delete('/api/tasks/:id', async (req, res, next) => {
       return res.status(404).json({ error: 'Task not found.' });
     }
 
+    await invalidateTasksCache();
     res.status(204).send();
   } catch (error) {
     next(error);
   }
 });
 
-// Return JSON (instead of HTML) for unknown API routes.
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'API route not found.' });
 });
 
-// Central error handler so unexpected database errors become clean JSON.
 app.use((error, req, res, next) => {
   console.error(error);
   res.status(500).json({ error: 'Something went wrong on the server.' });
@@ -134,4 +169,3 @@ app.listen(PORT, () => {
   console.log(`Server running at http://localhost:${PORT}`);
   console.log('API health check: http://localhost:' + PORT + '/api/health');
 });
-
